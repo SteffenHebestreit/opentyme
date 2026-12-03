@@ -3,7 +3,7 @@ import { Invoice, Payment, PaymentPayload } from '@/api/types';
 import { formatCurrency } from '@/utils/currency';
 import { formatDate, toYmd, todayYmd } from '@/utils/date';
 import { useTranslation } from 'react-i18next';
-import { FormEvent, ReactNode, useState, useEffect, useMemo } from 'react';
+import { FormEvent, Fragment, ReactNode, useState, useEffect, useMemo } from 'react';
 import { useDeletePayment, useUpdatePayment } from '@/hooks/api/usePayments';
 import { useInvoices } from '@/hooks/api/useInvoices';
 import { ArrowDownLeft, ArrowUpRight, Check, ExternalLink, Landmark, Pencil, Trash2, Wallet } from 'lucide-react';
@@ -264,8 +264,11 @@ export function PaymentDetailModal({ payment, isOpen, onClose, onNavigateToInvoi
       ? Math.round(parsedAmount * 100) - Math.round(selectedTotal * 100)
       : 0;
 
+  // The two footers are keyed so React never reuses the Edit button as the Save button.
+  // Reused, it would turn into a submit button while its own click is still being handled,
+  // and the browser would then submit the (unchanged) form, dropping straight back to view mode.
   const viewFooter = (
-    <>
+    <Fragment key="view">
       <Button
         type="button"
         variant="ghost"
@@ -289,18 +292,18 @@ export function PaymentDetailModal({ payment, isOpen, onClose, onNavigateToInvoi
       >
         {tCommon('buttons.edit')}
       </Button>
-    </>
+    </Fragment>
   );
 
   const editFooter = (
-    <>
+    <Fragment key="edit">
       <Button type="button" variant="secondary" onClick={handleCancel} disabled={isBusy}>
         {t('messages.cancel')}
       </Button>
       <Button type="submit" form={formId} isLoading={updatePaymentMutation.isPending}>
         {updatePaymentMutation.isPending ? t('messages.saving') : t('messages.saveChanges')}
       </Button>
-    </>
+    </Fragment>
   );
 
   return (
