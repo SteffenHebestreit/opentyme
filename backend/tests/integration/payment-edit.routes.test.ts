@@ -32,6 +32,7 @@ dotenv.config({ path: envPath });
 
 import paymentRoutes from '../../src/routes/financial/payment.routes';
 import { getDbClient } from '../../src/utils/database';
+import { recordPayment } from '../../src/services/financial/payment-recording.service';
 
 const app = express();
 app.use(express.json());
@@ -234,5 +235,67 @@ describe('payments: edit and delete keep invoice statuses right', () => {
     const p = await pay(100, [inv]);
     expect((await request(app).put(`/api/payments/${p}`).send({ amount: 0 })).status).toBe(400);
     expect((await request(app).put(`/api/payments/${p}`).send({ amount: 'abc' })).status).toBe(400);
+  });
+
+  describe('recordPayment (what addons book through context.finance)', () => {
+    const count = async () => Number((await readOne('SELECT COUNT(*) FROM payments WHERE user_id = $1', [USER_ID])).count);
+
+    it('books like the API: oldest invoice first, statuses follow, client and project from the invoices', async () => {
+      const older = await invoice(1000);
+      const newer = await invoice(500);
+      await getDbClient().query('UPDATE invoices SET project_id = $1 WHERE id = $2', [projectId, newer]);
+
+      const payment = await recordPayment(USER_ID, {
+        invoiceIds: [newer, older], amount: 1200, paymentDate: '2026-03-15', transactionId: 'E2E-1', notes: 'Bank',
+      });
+      expect(payment.client_id).toBe(clientId);
+      expect(payment.project_id).toBe(projectId);
+      expect(payment.payment_date).toBe('2026-03-15');
+      expect(payment.payment_method).toBe('bank_transfer');
+      expect(payment.invoice_ids).toEqual([newer, older]);
+      expect(await links(payment.id)).toEqual({ [older]: 1000, [newer]: 200 });
+      expect(await status(older)).toBe('paid');
+      expect(await status(newer)).toBe('partially_paid');
+    });
+
+    it('refuses invoices of two clients, another user\'s invoice and bad input — and writes nothing', async () => {
+      const mine = await invoice(100);
+      const otherClients = await invoice(100, { client: otherClientId });
+      const before = await count();
+
+      await expect(recordPayment(USER_ID, { invoiceIds: [mine, otherClients], amount: 200, paymentDate: '2026-03-15' }))
+        .rejects.toMatchObject({ code: 'several_clients' });
+      await expect(recordPayment('523e4567-e89b-42d3-a456-426614174055', { invoiceIds: [mine], amount: 100, paymentDate: '2026-03-15' }))
+        .rejects.toMatchObject({ code: 'invoices_not_found' });
+      await expect(recordPayment(USER_ID, { invoiceIds: ['not-a-uuid'], amount: 100, paymentDate: '2026-03-15' }))
+        .rejects.toMatchObject({ code: 'invoices_not_found' });
+      await expect(recordPayment(USER_ID, { invoiceIds: [mine], amount: 0, paymentDate: '2026-03-15' }))
+        .rejects.toMatchObject({ code: 'invalid_amount' });
+      await expect(recordPayment(USER_ID, { invoiceIds: [mine], amount: 10.005, paymentDate: '2026-03-15' }))
+        .rejects.toMatchObject({ code: 'invalid_amount' });
+      await expect(recordPayment(USER_ID, { invoiceIds: [mine], amount: 100, paymentDate: '15.03.2026' }))
+        .rejects.toMatchObject({ code: 'invalid_date' });
+      await expect(recordPayment(USER_ID, { invoiceIds: [], amount: 100, paymentDate: '2026-03-15' }))
+        .rejects.toMatchObject({ code: 'no_invoices' });
+
+      expect(await count()).toBe(before);
+      expect(await status(mine)).toBe('sent');
+    });
+
+    it('runs inside the caller\'s transaction, so the caller\'s rollback undoes it', async () => {
+      const inv = await invoice(300);
+      const before = await count();
+      const client = await getDbClient().connect();
+      try {
+        await client.query('BEGIN');
+        await recordPayment(USER_ID, { invoiceIds: [inv], amount: 300, paymentDate: '2026-03-15' }, client);
+        expect(Number((await client.query('SELECT COUNT(*) FROM payments WHERE user_id = $1', [USER_ID])).rows[0].count)).toBe(before + 1);
+        await client.query('ROLLBACK');
+      } finally {
+        client.release();
+      }
+      expect(await count()).toBe(before);
+      expect(await status(inv)).toBe('sent');
+    });
   });
 });

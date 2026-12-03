@@ -6,6 +6,7 @@ import type { PoolClient } from 'pg';
 import { BillingValidationService } from '../../services/financial/billing-validation.service';
 import { logger } from '../../utils/logger';
 import { findUnownedIds, isUuid, ownsRow } from '../../services/ownership.service';
+import { allocatePaymentToInvoices, refreshInvoiceStatus } from '../../services/financial/payment-recording.service';
 
 // Joi Validation Schemas
 import {
@@ -189,12 +190,12 @@ export class PaymentController {
 
       // Link the invoices; each gets the share of the amount it actually received
       if (invoiceIds.length > 0) {
-        await this.linkInvoices(client, paymentRecord.id, Number(amount), payment_type, invoiceIds, userId);
+        await allocatePaymentToInvoices(client, paymentRecord.id, Number(amount), payment_type, invoiceIds, userId);
       }
 
       // Update invoice statuses for all linked invoices
       for (const invoiceId of invoiceIds) {
-        await this.updateInvoiceStatus(invoiceId, userId, client);
+        await refreshInvoiceStatus(invoiceId, userId, client);
       }
 
       await client.query('COMMIT');
@@ -232,113 +233,6 @@ export class PaymentController {
       res.status(500).json({ message: err.message || 'Internal server error' });
     } finally {
       client.release();
-    }
-  }
-
-  /**
-   * Splits a payment's amount over its invoices and (re)writes its payment_invoices rows.
-   *
-   * A payment fills each invoice up to what is still open on it (oldest invoice first, counting
-   * every other payment), so a partial payment leaves the invoice partially paid. Whatever is left
-   * over — an overpayment, or a refund, which has nothing "open" to fill — goes to the last invoice,
-   * so the rows always add up to the payment amount. Amounts are split in cents.
-   */
-  private async linkInvoices(
-    db: Pick<PoolClient, 'query'>,
-    paymentId: string,
-    amount: number,
-    paymentType: string,
-    invoiceIds: string[],
-    userId: string
-  ): Promise<void> {
-    await db.query('DELETE FROM payment_invoices WHERE payment_id = $1', [paymentId]);
-    if (invoiceIds.length === 0) return;
-
-    // Paid on each invoice by all OTHER payments — same rule as updateInvoiceStatus
-    const { rows } = await db.query(
-      `SELECT i.id, i.total_amount,
-              COALESCE((
-                SELECT SUM(CASE WHEN p.payment_type = 'payment' THEN COALESCE(pi.amount, p.amount)
-                                ELSE -COALESCE(pi.amount, p.amount) END)
-                FROM payments p
-                LEFT JOIN payment_invoices pi ON pi.payment_id = p.id AND pi.invoice_id = i.id
-                WHERE p.id <> $3::uuid
-                  AND (pi.invoice_id = i.id
-                       OR (p.invoice_id = i.id AND NOT EXISTS (SELECT 1 FROM payment_invoices x WHERE x.payment_id = p.id)))
-              ), 0) AS paid_by_others
-       FROM invoices i
-       WHERE i.id = ANY($1::uuid[]) AND i.user_id = $2
-       ORDER BY i.issue_date, i.invoice_number`,
-      [invoiceIds, userId, paymentId]
-    );
-    if (rows.length === 0) return;
-
-    let remaining = Math.round(amount * 100);
-    const shares = rows.map((row: any) => {
-      const open = Math.max(0, Math.round((Number(row.total_amount) - Number(row.paid_by_others)) * 100));
-      const cents = paymentType === 'payment' ? Math.min(remaining, open) : 0;
-      remaining -= cents;
-      return { invoiceId: row.id as string, cents };
-    });
-    shares[shares.length - 1].cents += remaining;
-
-    for (const share of shares) {
-      await db.query(
-        'INSERT INTO payment_invoices (payment_id, invoice_id, amount) VALUES ($1, $2, $3)',
-        [paymentId, share.invoiceId, share.cents / 100]
-      );
-    }
-  }
-
-  // Helper method to update invoice status based on payments.
-  // Owner-scoped: only an invoice of `userId` is ever re-statused, so a payment
-  // can never flip another tenant's invoice to paid/overdue.
-  // A cancelled invoice stays cancelled whatever is linked to it.
-  private async updateInvoiceStatus(invoiceId: string, userId: string, db: Pick<PoolClient, 'query'> = this.db) {
-    // Calculate total paid for this invoice
-    // Use amount from junction table if available, otherwise use payment amount
-    const totalPaidQuery = `
-      SELECT COALESCE(SUM(
-        CASE 
-          WHEN p.payment_type = 'payment' THEN COALESCE(pi.amount, p.amount)
-          ELSE -COALESCE(pi.amount, p.amount)
-        END
-      ), 0) as total_paid 
-      FROM payments p 
-      LEFT JOIN payment_invoices pi ON p.id = pi.payment_id AND pi.invoice_id = $1
-      WHERE 
-        -- Payment is linked via junction table to this invoice
-        pi.invoice_id = $1
-        -- OR payment uses legacy invoice_id AND has NO junction table entries
-        OR (p.invoice_id = $1 AND NOT EXISTS (SELECT 1 FROM payment_invoices WHERE payment_id = p.id))
-    `;
-    const totalPaidResult = await db.query(totalPaidQuery, [invoiceId]);
-    const totalPaid = Number(totalPaidResult.rows[0].total_paid);
-
-    // Get invoice details
-    const invoiceDetailsQuery = `SELECT id, total_amount, due_date FROM invoices WHERE id = $1 AND user_id = $2`;
-    const invoiceDetailsResult = await db.query(invoiceDetailsQuery, [invoiceId, userId]);
-    
-    if (invoiceDetailsResult.rows.length > 0) {
-      const invoiceTotal = Number(invoiceDetailsResult.rows[0].total_amount);
-      const dueDate = new Date(invoiceDetailsResult.rows[0].due_date);
-      const today = new Date();
-      
-      let newStatus: string;
-      if (totalPaid >= invoiceTotal && totalPaid > 0) {
-        newStatus = 'paid';
-      } else if (totalPaid > 0 && totalPaid < invoiceTotal) {
-        newStatus = 'partially_paid';
-      } else if (today > dueDate && totalPaid < invoiceTotal) {
-        newStatus = 'overdue';
-      } else {
-        newStatus = 'sent';
-      }
-
-      await db.query(
-        `UPDATE invoices SET status = $1 WHERE id = $2 AND user_id = $3 AND status <> 'cancelled'`,
-        [newStatus, invoiceId, userId]
-      );
     }
   }
 
@@ -543,9 +437,9 @@ export class PaymentController {
 
       const relink = invoice_ids !== undefined || amount !== undefined || payment_type !== undefined || clientChanged;
       if (relink) {
-        await this.linkInvoices(client, id, Number(payment.amount), payment.payment_type, newInvoiceIds, userId);
+        await allocatePaymentToInvoices(client, id, Number(payment.amount), payment.payment_type, newInvoiceIds, userId);
         for (const invoiceId of new Set([...oldInvoiceIds, ...newInvoiceIds])) {
-          await this.updateInvoiceStatus(invoiceId, userId, client);
+          await refreshInvoiceStatus(invoiceId, userId, client);
         }
       }
 
@@ -600,7 +494,7 @@ export class PaymentController {
       }
 
       for (const invoiceId of invoiceIds) {
-        await this.updateInvoiceStatus(invoiceId, userId, client);
+        await refreshInvoiceStatus(invoiceId, userId, client);
       }
 
       await client.query('COMMIT');

@@ -24,6 +24,7 @@ import { registerWorkflowAction } from '../services/workflow/workflow-actions';
 import { emitWorkflowEvent, registerWorkflowEvent } from '../services/workflow/workflow-events';
 import { registerWorkflowSubject } from '../services/workflow/workflow-subjects';
 import { registerSystemPromptExtension } from '../services/ai/system-prompt-registry.service';
+import { recordPayment } from '../services/financial/payment-recording.service';
 import semver from 'semver';
 
 // Current OpenTYME version for compatibility checking
@@ -70,6 +71,7 @@ class PluginLoader {
         database: pool(),
         ai: aiContext,
         workflows: workflowContext,
+        finance: { recordPayment },
       };
 
       for (const pluginDir of pluginDirs) {

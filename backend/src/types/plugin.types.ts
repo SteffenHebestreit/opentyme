@@ -3,7 +3,8 @@
  */
 
 import { Router, Application } from 'express';
-import { Pool } from 'pg';
+import { Pool, PoolClient } from 'pg';
+import type { RecordedPayment, RecordPaymentInput } from '../services/financial/payment-recording.service';
 import type { CustomToolDefinition } from '../services/ai/ai-tool-registry.service';
 import type { WorkflowActionDefinition } from '../services/workflow/workflow-actions';
 import type { EmittedWorkflowEvent, WorkflowEventDefinition } from '../services/workflow/workflow-events';
@@ -200,6 +201,23 @@ export interface WorkflowContext {
 /**
  * Plugin initialization context
  */
+/**
+ * Bookkeeping that addons write through OpenTYME instead of into its tables,
+ * so it is booked exactly like from the app (split over invoices, invoice
+ * statuses).
+ */
+export interface FinanceContext {
+  /**
+   * Records a customer payment for one or more invoices of one client and
+   * re-statuses them. Pass a client inside your own transaction as `db` to
+   * store something of yours atomically with it.
+   *
+   * @throws {PaymentRecordingError} (code: invalid_amount, invalid_date,
+   *   no_invoices, invoices_not_found, several_clients) — nothing is written then
+   */
+  recordPayment: (userId: string, input: RecordPaymentInput, db?: PoolClient) => Promise<RecordedPayment>;
+}
+
 export interface PluginContext {
   app: Application;
   logger: PluginLogger;
@@ -211,6 +229,8 @@ export interface PluginContext {
   ai: AIContext;
   /** Workflow integration hooks — always present. */
   workflows: WorkflowContext;
+  /** Bookkeeping through OpenTYME's own rules — always present. */
+  finance: FinanceContext;
 }
 
 /**
