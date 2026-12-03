@@ -18,7 +18,7 @@ import { pluginRegistry } from './plugin-registry';
 import { logger } from '../utils/logger';
 import { pool } from '../utils/database';
 import { authenticateKeycloak, extractKeycloakUser } from '../middleware/auth/keycloak.middleware';
-import { registerAddonRoutePrefix } from '../services/auth/api-token-permissions';
+import { registerAddonRoutePrefix, registerClosedAddonRoutePrefix } from '../services/auth/api-token-permissions';
 import { registerCustomTool } from '../services/ai/ai-tool-registry.service';
 import { registerWorkflowAction } from '../services/workflow/workflow-actions';
 import { emitWorkflowEvent, registerWorkflowEvent } from '../services/workflow/workflow-events';
@@ -271,8 +271,10 @@ class PluginLoader {
             // Automatically protect all plugin routes with Keycloak auth.
             // Plugin developers do NOT need to add auth middleware themselves.
             app.use(prefix, authenticateKeycloak, extractKeycloakUser, addonPlugin.routes);
-            // API tokens reach addon routes only with the 'addons' permission.
-            registerAddonRoutePrefix(prefix);
+            // API tokens reach addon routes only with the 'addons' permission —
+            // or not at all, if the addon's manifest closes them (apiTokens: false).
+            if (manifest.backend.routes.apiTokens === false) registerClosedAddonRoutePrefix(prefix);
+            else registerAddonRoutePrefix(prefix);
             plugin.router = addonPlugin.routes;
             logger.info(`Plugin ${manifest.name} routes registered at ${prefix} (auth protected)`);
           }

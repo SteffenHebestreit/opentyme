@@ -143,6 +143,7 @@ const OVERRIDES: ReadonlyArray<{ method: string; path: RegExp; requirement: Requ
 ];
 
 const addonPaths: string[] = [];
+const closedAddonPaths: string[] = [];
 
 /**
  * Called by the plugin loader for each addon route prefix it mounts, so
@@ -151,6 +152,17 @@ const addonPaths: string[] = [];
 export function registerAddonRoutePrefix(prefix: string): void {
   const normalized = normalizePath(prefix);
   if (!addonPaths.includes(normalized)) addonPaths.push(normalized);
+}
+
+/**
+ * Called by the plugin loader for an addon whose manifest says
+ * `backend.routes.apiTokens: false`: its routes are for signed-in sessions
+ * only, whatever a token's permissions — like the core's NEVER_PATHS. For
+ * addons that handle things no token should reach, e.g. bank statements.
+ */
+export function registerClosedAddonRoutePrefix(prefix: string): void {
+  const normalized = normalizePath(prefix);
+  if (!closedAddonPaths.includes(normalized)) closedAddonPaths.push(normalized);
 }
 
 /**
@@ -188,7 +200,11 @@ export function requirementFor(method: string, rawPath: string): Requirement {
     if (override.method === verb && override.path.test(path)) return override.requirement;
   }
 
-  if (NEVER_PATHS.some((p) => under(path, p)) || PLUGIN_MANAGEMENT.test(path)) {
+  if (
+    NEVER_PATHS.some((p) => under(path, p)) ||
+    PLUGIN_MANAGEMENT.test(path) ||
+    closedAddonPaths.some((p) => under(path, p))
+  ) {
     return { allowed: false, reason: 'never' };
   }
 

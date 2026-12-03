@@ -22,12 +22,16 @@ jest.mock('@keycloak/keycloak-admin-client', () => ({
 import express from 'express';
 import {
   ApiTokenPermissions,
+  CAPABILITY_KEYS,
+  RESOURCE_KEYS,
   Requirement,
   checkPermission,
+  isRequestAllowed,
   levelsFor,
   normalizePermissions,
   permissionCatalog,
   registerAddonRoutePrefix,
+  registerClosedAddonRoutePrefix,
   requirementFor,
 } from '../../src/services/auth/api-token-permissions';
 import {
@@ -124,6 +128,31 @@ describe('requirementFor', () => {
   it('matches like Express does: case-insensitive, trailing slash, query ignored', () => {
     expect(describeRequirement(requirementFor('GET', '/API/Settings/'))).toBe('never');
     expect(describeRequirement(requirementFor('get', '/api/Clients/?limit=5'))).toBe('clients:read');
+  });
+});
+
+describe('an addon that closes its routes to tokens', () => {
+  beforeAll(() => registerClosedAddonRoutePrefix('/api/plugins/Banking/'));
+
+  it('is out of reach whatever the token may do, including the addons permission', () => {
+    const everything: ApiTokenPermissions = {
+      resources: Object.fromEntries(RESOURCE_KEYS.map((key) => [key, levelsFor(key).slice(-1)[0]])),
+      capabilities: [...CAPABILITY_KEYS],
+    };
+    for (const [method, path] of [
+      ['GET', '/api/plugins/banking/transactions'],
+      ['POST', '/api/plugins/banking/imports'],
+      ['DELETE', '/api/plugins/banking/accounts/abc'],
+      ['GET', '/API/Plugins/Banking/accounts/'],
+    ]) {
+      expect(describeRequirement(requirementFor(method, path))).toBe('never');
+      expect(isRequestAllowed(everything, method, path)).toBe(false);
+    }
+  });
+
+  it('leaves other addons reachable with the addons permission', () => {
+    expect(describeRequirement(requirementFor('GET', '/api/plugins/ai-expense-analysis/analyze'))).toBe('addons:read');
+    expect(describeRequirement(requirementFor('GET', '/api/plugins/bankingx/data'))).toBe('unmapped');
   });
 });
 

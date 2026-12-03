@@ -295,6 +295,21 @@ user's language if you ship `i18n` texts. The full example, the rules (UUID ids,
 names, permissions of actions, test runs) and what happens when your addon is disabled are in
 [WORKFLOW_ENGINE.md](WORKFLOW_ENGINE.md#addons).
 
+### Routes that API tokens must not reach
+
+Addon routes are mounted behind OpenTYME's sign-in check, and personal access tokens reach them
+with the `addons` permission (which also makes them available to the assistant and to MCP). If
+your addon handles things no token should ever see — bank statements, credentials — close its
+routes in the manifest:
+
+```json
+"backend": {
+  "routes": { "prefix": "/api/plugins/my-addon", "file": "routes.ts", "apiTokens": false }
+}
+```
+
+Then only signed-in sessions can call them, whatever a token's permissions.
+
 ### Logging
 
 ```typescript
@@ -358,6 +373,7 @@ const data = await response.json();
 | `expense-detail-actions` | Bottom of Expense Detail modal | `{ expense, onExpenseUpdated, isEditing }` |
 | `dashboard-widgets` | Bottom of Dashboard (after Recent Invoices) | `{ metrics }` |
 | `settings-tabs` | Admin config tab area (`/config/:tab`) | `{ activeTab }` — component must also export static `.tabMeta = { id, label, icon }` |
+| `finance-tabs` | Additional tab on the Finances page (`/finances?tab=<id>`) | `{ startDate, endDate }` (the page's date range, `YYYY-MM-DD`) — component must also export static `.tabMeta = { id, label, icon? }`; `label` is one text or one per language (`{ de: 'Bank', en: 'Bank' }`), `icon` a lucide-react icon component |
 | `email-template-builder` | Email Template Builder — Code tab | `{ templateId?, mjmlContent, setMjmlContent, onSave? }` — replaces the core textarea editor |
 
 ### Registering Slot Components

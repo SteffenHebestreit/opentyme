@@ -2,6 +2,19 @@
 
 ## Unreleased (since v1.5.0)
 
+### Addons — tabs on the Finances page, routes closed to API tokens
+- **New slot `finance-tabs`:** an addon can add a tab to the Finances page. Its component gets the
+  page's date range and names the tab with a static `tabMeta` (id, label per language, icon).
+  Tabs of addons a user has switched off are not shown.
+- **`backend.routes.apiTokens: false`** in an addon's manifest closes its routes to personal access
+  tokens, the assistant's tools and MCP — only signed-in sessions reach them. For addons that
+  handle things no token should see, such as bank statements.
+- **Hibiscus server** as an optional service (`docker compose --profile banking`): fetches bank
+  statements over FinTS for the new banking addon, cut down to read-only XML-RPC services. See
+  `services/hibiscus/README.md`.
+- `fast-xml-parser` and `jszip` are now direct dependencies of the backend (both were already
+  installed as dependencies of other packages); the banking addon uses them.
+
 ### Flows — your own billing processes, drawn on a canvas
 - **Flows** (new menu item) chain OpenTyme's features into a process that runs per client and
   period: draw it on a canvas from six building blocks — start, action, task, wait, branch, end —

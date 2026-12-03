@@ -27,11 +27,13 @@ import { Payment, Invoice } from '@/api/types';
 import { formatCurrency } from '@/utils/currency';
 import { PageHeader, StatCard, Tabs, TabPanel } from '@/components/common';
 import type { Tab } from '@/components/common';
+import { useSlotProvider } from '@/plugins/slots';
 import { fieldClasses, fieldLabelClass } from '@/components/forms/fieldStyles';
 import { cn } from '@/lib/cn';
 import {
   ArrowDownLeft,
   ArrowUpRight,
+  Blocks,
   CreditCard,
   FileText,
   Landmark,
@@ -41,7 +43,22 @@ import {
   Wallet,
 } from 'lucide-react';
 
-type FinanceTab = 'invoices' | 'recurring' | 'payments' | 'expenses' | 'tax-prepayments';
+type CoreFinanceTab = 'invoices' | 'recurring' | 'payments' | 'expenses' | 'tax-prepayments';
+/** A core tab, or the id of a tab an addon contributes through the "finance-tabs" slot. */
+type FinanceTab = string;
+
+const CORE_TABS: CoreFinanceTab[] = ['invoices', 'recurring', 'payments', 'expenses', 'tax-prepayments'];
+
+/**
+ * What an addon's "finance-tabs" component says about its tab, as a static
+ * `tabMeta`: an id (also used in `?tab=`), a label — one text or one per
+ * language — and optionally an icon component.
+ */
+interface AddonTabMeta {
+  id: string;
+  label: string | Record<string, string>;
+  icon?: Tab['icon'];
+}
 
 /**
  * Main finances page component with tabbed interface.
@@ -59,8 +76,17 @@ type FinanceTab = 'invoices' | 'recurring' | 'payments' | 'expenses' | 'tax-prep
  * @returns {JSX.Element} Finances page with tab navigation
  */
 export default function FinancesPage() {
-  const { t } = useTranslation('finances');
+  const { t, i18n } = useTranslation('finances');
   const [searchParams, setSearchParams] = useSearchParams();
+
+  // Tabs contributed by addons ("finance-tabs" slot), e.g. bank accounts — only
+  // of addons the user has not switched off.
+  const { getSlotComponents } = useSlotProvider();
+  const addonTabs = getSlotComponents('finance-tabs').flatMap((slot) => {
+    const meta = (slot.component as { tabMeta?: AddonTabMeta }).tabMeta;
+    return meta?.id && !CORE_TABS.includes(meta.id as CoreFinanceTab) ? [{ Component: slot.component, meta }] : [];
+  });
+  const addonTabIds = addonTabs.map((tab) => tab.meta.id).join(',');
   const [activeTab, setActiveTab] = useState<FinanceTab>('invoices');
   const [invoiceSearchTerm, setInvoiceSearchTerm] = useState<string>('');
   // Set by `?wizard=start` (dashboard "Create invoice"): the invoices tab opens its create form once
@@ -72,7 +98,7 @@ export default function FinancesPage() {
     const search = searchParams.get('search');
     const startWizard = searchParams.get('wizard') === 'start';
     
-    if (tab && ['invoices', 'recurring', 'payments', 'expenses', 'tax-prepayments'].includes(tab)) {
+    if (tab && (CORE_TABS.includes(tab as CoreFinanceTab) || addonTabIds.split(',').includes(tab))) {
       setActiveTab(tab);
     }
     
@@ -94,7 +120,7 @@ export default function FinancesPage() {
       newParams.delete('wizard');
     }
     setSearchParams(newParams, { replace: true });
-  }, [searchParams, setSearchParams]);
+  }, [searchParams, setSearchParams, addonTabIds]);
 
   // Handler for navigating from payments to invoices
   const handleNavigateToInvoice = (invoiceId: string) => {
@@ -218,6 +244,11 @@ export default function FinancesPage() {
     { id: 'payments', label: t('tabs.payments'), icon: CreditCard },
     { id: 'expenses', label: t('tabs.expenses'), icon: Receipt },
     { id: 'tax-prepayments', label: t('tabs.taxPrepayments'), icon: Landmark },
+    ...addonTabs.map(({ meta }) => ({
+      id: meta.id,
+      label: typeof meta.label === 'string' ? meta.label : (meta.label[i18n.language.slice(0, 2)] ?? meta.label.en ?? meta.id),
+      icon: meta.icon ?? Blocks,
+    })),
   ];
 
   const currencyFormat = (value: number) => formatCurrency(value);
@@ -356,6 +387,12 @@ export default function FinancesPage() {
         <TabPanel tabId="tax-prepayments" activeTab={activeTab}>
           <TaxPrepaymentsPage />
         </TabPanel>
+        {/* Addon tabs get the page's date range, like the core tabs */}
+        {addonTabs.map(({ Component, meta }) => (
+          <TabPanel key={meta.id} tabId={meta.id} activeTab={activeTab}>
+            <Component startDate={startDate} endDate={endDate} />
+          </TabPanel>
+        ))}
       </div>
     </div>
   );

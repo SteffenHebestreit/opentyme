@@ -60,6 +60,11 @@
             "file": {
               "type": "string",
               "description": "Routes file path"
+            },
+            "apiTokens": {
+              "type": "boolean",
+              "default": true,
+              "description": "false closes the addon's routes to API tokens, the assistant's tools and MCP: only signed-in sessions reach them. By default tokens with the 'addons' permission can call them."
             }
           }
         },

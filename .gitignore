@@ -155,4 +155,6 @@ backend/src/plugins/ai-expense-analysis/
 backend/src/plugins/email-builder/
 frontend/src/plugins/ai-expense-analysis/
 frontend/src/plugins/email-builder/
+backend/src/plugins/banking/
+frontend/src/plugins/banking/
 

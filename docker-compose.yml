@@ -58,6 +58,12 @@ services:
       - GITHUB_ADDON_TOKEN=${GITHUB_ADDON_TOKEN:-}
       - GITLAB_ADDON_TOKEN=${GITLAB_ADDON_TOKEN:-}
       - OPENTYME_ADDONS=${OPENTYME_ADDONS:-}
+      # Banking addon (only read when the addon is installed): the key its
+      # connection secrets are encrypted with, and the Hibiscus server it reads
+      # from (profile "banking" below: https://hibiscus:8080).
+      - BANKING_SECRET_KEY=${BANKING_SECRET_KEY:-}
+      - BANKING_HIBISCUS_URL=${BANKING_HIBISCUS_URL:-}
+      - BANKING_SYNC_INTERVAL_MINUTES=${BANKING_SYNC_INTERVAL_MINUTES:-60}
     volumes:
       - ./backend:/usr/src/app  # Enabled for development
       - /usr/src/app/node_modules
@@ -437,6 +443,29 @@ services:
       - "traefik.http.routers.mailhog-secure.service=mailhog"
       - "traefik.http.services.mailhog.loadbalancer.server.port=8025"
 
+  # Hibiscus Payment-Server: fetches bank statements over FinTS for the banking
+  # addon, which reads them from here. Start with: docker compose --profile banking up -d
+  # Set HIBISCUS_PASSWORD (its master password) and BANKING_HIBISCUS_URL=https://hibiscus:8080
+  # in .env. Bank accesses are set up in its web interface, see services/hibiscus/README.md.
+  hibiscus:
+    profiles:
+      - banking
+    build:
+      context: ./services/hibiscus
+    container_name: opentyme-hibiscus
+    restart: unless-stopped
+    mem_limit: 768m
+    environment:
+      - HIBISCUS_PASSWORD=${HIBISCUS_PASSWORD:-}
+    volumes:
+      - hibiscus_data:/data
+    # The web interface is for setting up bank accesses and is bound to this
+    # machine only: reach it through an SSH tunnel, never publish it.
+    ports:
+      - "127.0.0.1:${HIBISCUS_PORT:-8843}:8080"
+    networks:
+      - project-network
+
   # FastAPI MCP Server for AI-powered PDF Extraction
   mcp-server:
     profiles:
@@ -613,6 +642,8 @@ volumes:
   redis_data:
     driver: local
   seaweedfs_data:
+    driver: local
+  hibiscus_data:
     driver: local
   whisper_cache:
     driver: local

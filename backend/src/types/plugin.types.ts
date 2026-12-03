@@ -37,6 +37,12 @@ export interface BackendConfig {
   routes?: {
     prefix: string;
     file: string;
+    /**
+     * false closes the addon's routes to API tokens, the assistant's tools and
+     * MCP: only signed-in sessions reach them. Default: reachable with the
+     * token permission 'addons'.
+     */
+    apiTokens?: boolean;
   };
   services?: string[];
   migrations?: string[];
