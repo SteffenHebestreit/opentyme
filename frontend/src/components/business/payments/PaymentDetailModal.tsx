@@ -15,6 +15,7 @@ import { InvoiceStatusBadge } from '@/components/business/invoices/InvoiceStatus
 import { confirmDialog } from '@/lib/confirm';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/cn';
+import { Slot } from '@/plugins/slots';
 
 interface PaymentDetailModalProps {
   payment: Payment | null;
@@ -524,6 +525,9 @@ export function PaymentDetailModal({ payment, isOpen, onClose, onNavigateToInvoi
               </DetailItem>
             )}
           </dl>
+
+          {/* Addons can add what they know about the payment, e.g. the bank transaction it came with */}
+          <Slot name="payment-detail" context={{ payment }} />
         </div>
       )}
     </Modal>

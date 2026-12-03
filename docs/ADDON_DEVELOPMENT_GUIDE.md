@@ -371,6 +371,8 @@ const data = await response.json();
 |-----------|----------|-----------------------------|
 | `expense-form-actions` | Bottom of Add Expense modal | `{ setDescription, setAmount, setCurrency, setCategory, setExpenseDate, setNotes }` |
 | `expense-detail-actions` | Bottom of Expense Detail modal | `{ expense, onExpenseUpdated, isEditing }` |
+| `payment-detail` | Payment Detail modal, below the details (view mode only) | `{ payment }` |
+| `tax-prepayment-detail` | Tax Prepayment Detail modal, below the details | `{ taxPrepayment }` |
 | `dashboard-widgets` | Bottom of Dashboard (after Recent Invoices) | `{ metrics }` |
 | `settings-tabs` | Admin config tab area (`/config/:tab`) | `{ activeTab }` — component must also export static `.tabMeta = { id, label, icon }` |
 | `finance-tabs` | Additional tab on the Finances page (`/finances?tab=<id>`) | `{ startDate, endDate }` (the page's date range, `YYYY-MM-DD`) — component must also export static `.tabMeta = { id, label, icon? }`; `label` is one text or one per language (`{ de: 'Bank', en: 'Bank' }`), `icon` a lucide-react icon component |

@@ -23,6 +23,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import api from '@/api/services/client';
+import { Slot } from '@/plugins/slots';
 
 interface TaxPrepaymentDetailModalProps {
   prepaymentId: string;
@@ -320,6 +321,9 @@ export function TaxPrepaymentDetailModal({
             </dl>
           </section>
         )}
+
+        {/* Addons can add what they know about it, e.g. the bank transaction that paid it */}
+        <Slot name="tax-prepayment-detail" context={{ taxPrepayment: prepayment }} />
 
         {/* Notes */}
         {prepayment.notes && (
