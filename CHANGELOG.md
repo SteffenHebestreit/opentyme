@@ -2,7 +2,12 @@
 
 ## Unreleased (since v1.5.0)
 
-### Addons — tabs on the Finances page, routes closed to API tokens
+### Addons — tabs on the Finances page, routes closed to API tokens, recording payments
+- **`context.finance.recordPayment`:** an addon can record a customer payment for invoices of one
+  client, booked exactly like from the app (split over the invoices by what is open, invoice
+  statuses) — optionally inside its own database transaction. The banking addon uses it to record
+  a payment from a bank transaction once the user accepts the suggestion. The split and status
+  rules moved from the payments controller into `services/financial/payment-recording.service.ts`.
 - **New slot `finance-tabs`:** an addon can add a tab to the Finances page. Its component gets the
   page's date range and names the tab with a static `tabMeta` (id, label per language, icon).
   Tabs of addons a user has switched off are not shown.
