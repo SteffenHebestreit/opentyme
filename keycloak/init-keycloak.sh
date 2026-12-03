@@ -65,6 +65,24 @@ ensure_admin_api_scope() {
   /opt/keycloak/bin/kcadm.sh update "clients/${admin_client_id}/default-client-scopes/${scope_id}" -r opentyme >/dev/null
 }
 
+# The realm import gives the service account no realm-management roles, so on a
+# fresh install every admin API call of the backend is a 403. It looks users up
+# (API-token/MCP owners), creates, updates and deletes them (registration),
+# resets passwords and assigns realm roles. Granting a role it already has is a
+# no-op, so this runs on every start.
+ensure_admin_roles() {
+  admin_client_id="$1"
+
+  service_account_id="$(/opt/keycloak/bin/kcadm.sh get "clients/${admin_client_id}/service-account-user" -r opentyme --fields id --format csv --noquotes)"
+  if [ -z "${service_account_id}" ]; then
+    return 1
+  fi
+
+  /opt/keycloak/bin/kcadm.sh add-roles -r opentyme --uid "${service_account_id}" --cclientid realm-management \
+    --rolename view-users --rolename query-users --rolename manage-users \
+    --rolename query-groups --rolename view-realm
+}
+
 sync_backend_client() {
   backend_client_id="$1"
   backend_redirects='["http://localhost:8000/*","http://localhost/*","http://'"${APP_HOST}"'/*","https://'"${APP_HOST}"'/*"]'
@@ -104,8 +122,10 @@ KC_PID=$!
 
 trap 'kill "${KC_PID}" 2>/dev/null || true' INT TERM
 
-for _ in $(seq 1 60); do
-  if curl -fsS http://127.0.0.1:8080/realms/master/.well-known/openid-configuration >/dev/null 2>&1; then
+# Keycloak is ready once the admin login works. (The image has no curl, so an
+# HTTP probe never succeeded and this used to wait its full two minutes.)
+for _ in $(seq 1 80); do
+  if /opt/keycloak/bin/kcadm.sh config credentials --server http://127.0.0.1:8080 --realm master --user "${ADMIN_USER}" --password "${ADMIN_PASSWORD}" >/dev/null 2>&1; then
     break
   fi
 
@@ -114,13 +134,6 @@ for _ in $(seq 1 60); do
     exit $?
   fi
 
-  sleep 2
-done
-
-for _ in $(seq 1 20); do
-  if /opt/keycloak/bin/kcadm.sh config credentials --server http://127.0.0.1:8080 --realm master --user "${ADMIN_USER}" --password "${ADMIN_PASSWORD}" >/dev/null 2>&1; then
-    break
-  fi
   sleep 2
 done
 
@@ -141,6 +154,10 @@ fi
 if [ -n "${admin_client_id}" ]; then
   ensure_admin_api_scope "${admin_client_id}" \
     || echo "init-keycloak: could not give opentyme-admin-service the kc-admin-api scope" >&2
+  ensure_admin_roles "${admin_client_id}" \
+    || echo "init-keycloak: could not give opentyme-admin-service its realm-management roles" >&2
 fi
+
+echo "init-keycloak: clients configured"
 
 wait "${KC_PID}"
