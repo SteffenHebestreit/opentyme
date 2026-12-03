@@ -42,6 +42,29 @@ ensure_admin_audience_mapper() {
     -s 'config."introspection.token.claim"=true' >/dev/null
 }
 
+# Since 26.8.2, the admin REST API only accepts tokens issued for it: they must
+# carry the kc-admin-api client scope (whose mapper adds the realm's admin API
+# audience), otherwise every call is a 401. Keycloak creates that scope in every
+# realm but assigns it only to its own clients, so the backend's service account
+# (opentyme-admin-service: API-token/MCP owner lookup, registration, password
+# reset) gets it here as a default scope. Older versions have no such scope.
+ensure_admin_api_scope() {
+  admin_client_id="$1"
+
+  scope_id="$(/opt/keycloak/bin/kcadm.sh get client-scopes -r opentyme --fields id,name --format csv --noquotes \
+    | grep ',kc-admin-api$' | cut -d, -f1)"
+  if [ -z "${scope_id}" ]; then
+    return 0
+  fi
+
+  if /opt/keycloak/bin/kcadm.sh get "clients/${admin_client_id}/default-client-scopes" -r opentyme --fields name --format csv --noquotes \
+    | grep -qx 'kc-admin-api'; then
+    return 0
+  fi
+
+  /opt/keycloak/bin/kcadm.sh update "clients/${admin_client_id}/default-client-scopes/${scope_id}" -r opentyme >/dev/null
+}
+
 sync_backend_client() {
   backend_client_id="$1"
   backend_redirects='["http://localhost:8000/*","http://localhost/*","http://'"${APP_HOST}"'/*","https://'"${APP_HOST}"'/*"]'
@@ -103,6 +126,7 @@ done
 
 frontend_client_id="$(wait_for_client_id opentyme-frontend || true)"
 backend_client_id="$(wait_for_client_id opentyme-app || true)"
+admin_client_id="$(wait_for_client_id opentyme-admin-service || true)"
 
 if [ -n "${frontend_client_id}" ]; then
   sync_frontend_client "${frontend_client_id}"
@@ -112,6 +136,11 @@ fi
 
 if [ -n "${backend_client_id}" ]; then
   sync_backend_client "${backend_client_id}"
+fi
+
+if [ -n "${admin_client_id}" ]; then
+  ensure_admin_api_scope "${admin_client_id}" \
+    || echo "init-keycloak: could not give opentyme-admin-service the kc-admin-api scope" >&2
 fi
 
 wait "${KC_PID}"
