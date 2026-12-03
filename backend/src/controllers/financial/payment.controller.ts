@@ -632,9 +632,11 @@ export class PaymentController {
           return;
       }
 
-      // Include payments linked through both legacy invoice_id and junction table
+      // Include payments linked through both legacy invoice_id and junction table.
+      // EXISTS instead of JOIN + DISTINCT: DISTINCT would have to compare the json
+      // column, and Postgres has no equality operator for json.
       const queryText = `
-        SELECT DISTINCT p.id, p.user_id, p.client_id, p.invoice_id, p.amount, p.payment_type,
+        SELECT p.id, p.user_id, p.client_id, p.invoice_id, p.amount, p.payment_type,
                p.payment_method, p.transaction_id, p.payment_date, p.notes, p.created_at,
                COALESCE(
                  (SELECT json_agg(json_build_object(
@@ -646,9 +648,10 @@ export class PaymentController {
                  WHERE pi2.payment_id = p.id),
                  '[]'::json
                ) as linked_invoices
-        FROM payments p 
-        LEFT JOIN payment_invoices pi ON p.id = pi.payment_id
-        WHERE (p.invoice_id = $1 OR pi.invoice_id = $1) AND p.user_id = $2
+        FROM payments p
+        WHERE p.user_id = $2
+          AND (p.invoice_id = $1
+               OR EXISTS (SELECT 1 FROM payment_invoices pi WHERE pi.payment_id = p.id AND pi.invoice_id = $1))
         ORDER BY p.created_at DESC
       `;
       const result = await this.db.query(queryText, [invoice_id, userId]);

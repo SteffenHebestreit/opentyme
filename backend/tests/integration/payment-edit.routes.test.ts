@@ -212,6 +212,23 @@ describe('payments: edit and delete keep invoice statuses right', () => {
     expect(await status(inv)).toBe('cancelled');
   });
 
+  it('lists an invoice\'s payments once each, linked directly, through the junction table or legacy', async () => {
+    const inv = await invoice(1000);
+    const other = await invoice(1000);
+    const direct = await pay(300, [inv]); // invoice_id = inv, plus a junction row
+    const split = await pay(1200, [other, inv]); // invoice_id = other, junction rows for both
+    const legacy = (await readOne(
+      `INSERT INTO payments (user_id, client_id, invoice_id, amount, payment_type, payment_date)
+       VALUES ($1, $2, $3, 100, 'payment', '2026-02-01') RETURNING id`, [USER_ID, clientId, inv]
+    )).id;
+
+    const res = await request(app).get(`/api/payments/invoice/${inv}`);
+    expect(res.status).toBe(200);
+    expect(res.body.map((p: any) => p.id).sort()).toEqual([direct, split, legacy].sort());
+    const splitRow = res.body.find((p: any) => p.id === split);
+    expect(splitRow.linked_invoices.map((l: any) => l.invoice_id).sort()).toEqual([inv, other].sort());
+  });
+
   it('rejects a non-positive amount', async () => {
     const inv = await invoice(100);
     const p = await pay(100, [inv]);
